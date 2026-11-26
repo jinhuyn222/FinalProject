@@ -1,0 +1,10 @@
+# Eclipse build output
+/bin/
+*.class
+
+# Eclipse workspace metadata
+/.metadata/
+
+# OS files
+Thumbs.db
+.DS_Store
