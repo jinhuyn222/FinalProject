@@ -1,9 +1,10 @@
 //JavaChatServer.java (Java Chatting Server)
 
 import java.awt.EventQueue;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.DataInputStream;
@@ -11,6 +12,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UTFDataFormatException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Vector;
@@ -37,6 +39,7 @@ public class Server extends JFrame {
     private Vector<UserService> UserVec = new Vector<>(); // 연결된 사용자를 저장할 벡터, ArrayList와 같이 동적 배열을 만들어주는 컬렉션 객체
     private final Map<Integer, Room> rooms = new HashMap<>();
     private int nextRoomId = 1;
+    private int nextPlayerId = 1;
     
     private static final int BUF_LEN = 128; // Windows 처럼 BUF_LEN 을 정의
 
@@ -149,8 +152,9 @@ public class Server extends JFrame {
         private DataInputStream dis;
         private DataOutputStream dos;
         private Socket client_socket;
-        private Vector<UserService> user_vc; // 제네릭 타입 사용
+        private final Vector<UserService> user_vc; // 제네릭 타입 사용
         private String UserName = "";
+        private int playerId;
         private int currentRoomId = 0;//0이면 소속 방 없음
 
         public UserService(Socket client_socket) {
@@ -169,42 +173,91 @@ public class Server extends JFrame {
 
 
         public void logout() {
-            UserVec.removeElement(this); // 에러가난 현재 객체를 벡터에서 지운다
-        	String br_msg ="["+UserName+"]님이 퇴장 하였습니다.\n";   // 다른 User들에게 전송할 메시지 생성  [추가]
-        	WriteAll(br_msg); // 다른 User들에게 전송  [추가]
+            synchronized (rooms) {
+                if (!UserVec.remove(this)) {
+                    return;
+                }
+                leaveCurrentRoom(false);
+            }
             AppendText("사용자 퇴장. 현재 참가자 수 " + UserVec.size());
         }
-        
-        // 클라이언트로 메시지 전송
-        public void WriteOne(String msg) {
+
+        public void WriteOne(String message) {
             try {
-                dos.writeUTF(msg);
-            } catch (IOException e) {
-                AppendText("dos.write() error");
-                try {
-                    dos.close();
-                    dis.close();
-                    client_socket.close();
-                } catch (IOException e1) {
-                    e1.printStackTrace();
+                synchronized (dos) {
+                    dos.writeUTF(message);
+                    dos.flush();
                 }
-                logout();
+            } catch (UTFDataFormatException e) {
+                AppendText("메시지가 너무 깁니다.");
+            } catch (IOException e) {
+                closeClient();
             }
         }
 
-        
-        //모든 다중 클라이언트에게 순차적으로 채팅 메시지 전달
-        public void WriteAll(String str) {  
-            for (int i = 0; i < user_vc.size(); i++) {
-            	UserService user = user_vc.get(i);     // get(i) 메소드는 user_vc 컬렉션의 i번째 요소를 반환
-                user.WriteOne(str);
+        private void closeClient() {
+            try {
+                client_socket.close();
+            } catch (IOException e) {
+                AppendText("연결을 닫지 못했습니다: " + e.getMessage());
             }
         }
-        
+
+        // 방 구성과 알림 전송 순서는 rooms 잠금으로 맞춘다.
+        private List<UserService> roomUsers(int roomId) {
+            List<UserService> users = new ArrayList<>();
+            for (UserService user : UserVec.toArray(new UserService[0])) {
+                if (user.currentRoomId == roomId) {
+                    users.add(user);
+                }
+            }
+            return users;
+        }
+
+        private void sendRoomUpdate(Room room, String notice) {
+            List<UserService> users = roomUsers(room.getId());
+            int hostId = 0;
+            StringBuilder participants = new StringBuilder();
+
+            for (UserService user : users) {
+                participants.append(' ').append(user.playerId).append(':').append(user.UserName);
+                if (room.isHost(user.UserName)) {
+                    hostId = user.playerId;
+                }
+            }
+
+            String state = "/ROOM_STATE " + room.getId() + " " + room.getMode()
+                    + " " + room.getState() + " " + hostId + participants;
+            for (UserService user : users) {
+                user.WriteOne(state);
+                user.WriteOne(notice);
+            }
+        }
+
+        private void leaveCurrentRoom(boolean sendAck) {
+            Room room = rooms.get(currentRoomId);
+            if (room == null) {
+                return;
+            }
+
+            currentRoomId = 0;
+            room.leave(UserName);
+            if (sendAck) {
+                WriteOne("/LEAVE_OK");
+            }
+
+            if (room.getPlayerNames().length == 0) {
+                rooms.remove(room.getId());
+            } else {
+                sendRoomUpdate(room, "/ROOM_NOTICE LEAVE " + UserName);
+            }
+        }
+
         private boolean login() throws IOException {
             String[] args = dis.readUTF().trim().split(" ");
 
-            if (args.length != 2 || !"/login".equals(args[0])) {
+            if (args.length != 2 || !"/login".equals(args[0])
+                    || args[1].chars().anyMatch(Character::isWhitespace)) {
                 dos.writeUTF("이름에 공란을 제외해 주세요");
                 return false;
             }
@@ -220,6 +273,7 @@ public class Server extends JFrame {
                 }
 
                 UserName = nickname;
+                playerId = nextPlayerId++;
                 dos.writeUTF("LOGIN_OK");
                 UserVec.add(this);
                 AppendText("사용자 입장. 현재 참가자 수 " + UserVec.size());
@@ -229,100 +283,136 @@ public class Server extends JFrame {
         }
         
         
+        @Override
         public void run() {
-        	// dis.readUTF()에서 대기하다가 메시지가 들어오면 -> Write All로 전체 접속한 사용자한테 메시지 전송(단톡방), 이걸 클라이언트별로 무한히 실행
-        	// 추가적으로 지금은 dis.readUTF()에서 예외가 발생하면 '예외처리에 의해 정상적으로 스레드가 종료하게 작성'되었으나
-        	// '/exit'가 들어와도 종료하게 코드를 추가하면 더 완성도 있는 코드가 됩니다.
-        	// 지금은 다양한 사용자 프로토콜(/list, /to, /exit 등)을 정의하고 있지 않지만 추후 /exit 프로토콜 등의 정의시 추가
-        	try {
-        	    if (!login()) {//return false 로그인 실패시
-        	        return;//런 종료 
-        	    }
-        	} catch (IOException e) {
-        	    AppendText("통신 오류: " + e.getMessage());
-        	}
-        	
-            while (true) {
-                try {
-                    String msg = dis.readUTF(); 
-                    msg = msg.trim();   //msg를 가져와 trim 메소드를 사용하여 앞뒤의 공백을 제거
-                    AppendText(msg); // server 화면에 출력
-                    
-                    String[] args = msg.split(" "); // 명령어와 매개변수 분리
-                    
-                    // 명령어 처리
-                    switch (args[0]) {
-                    	case "/CREATE_ROOM":
-                    		int roomId;
-                    		String roomName = args[1];
-                    		String password = args[2].equals("-") ? "" : args[2];
-                    		synchronized (rooms) {
-                    	        roomId = nextRoomId++;
-                    	        Room room = new Room(roomId, roomName, "CHAIN", 5, password, UserName);
-                    	        rooms.put(roomId, room);
-                    	        currentRoomId = roomId;
-                    	    }
-                    		WriteOne("/ROOM_CREATE_OK " + roomId);
-                    		break;
-                        case "/exit": // 종료 명령
-                            logout(); // 사용자 로그아웃 처리
-                            return; // 스레드 종료
+            try {
+                if (!login()) {
+                    return;
+                }
 
-                        case "/list": // 접속자 목록 보기
-                            WriteOne("**현재 사용자 목록**\n");
-                            for (int i = 0; i < user_vc.size(); i++) {
-                                UserService user = user_vc.get(i); // 명시적인 인덱스 접근
+                while (true) {
+                    String msg = dis.readUTF().trim();
+                    AppendText(msg);
+                    String[] args = msg.split(" ");
+
+                    switch (args[0]) {
+                        case "/CREATE_ROOM": {
+                            String roomName = msg.substring("/CREATE_ROOM".length()).trim();
+                            synchronized (rooms) {
+                                if (roomName.isEmpty() || currentRoomId != 0) {
+                                    WriteOne("/ROOM_CREATE_FAIL");
+                                    break;
+                                }
+
+                                int roomId = nextRoomId++;
+                                Room room = new Room(roomId, roomName, "CHAIN", 5, UserName);
+                                rooms.put(roomId, room);
+                                currentRoomId = roomId;
+
+                                WriteOne("/ROOM_CREATE_OK " + roomId);
+                                sendRoomUpdate(room, "/ROOM_NOTICE JOIN " + UserName);
+                            }
+                            break;
+                        }
+
+                        case "/ROOM_LIST": {
+                            List<String> roomMessages = new ArrayList<>();
+                            synchronized (rooms) {
+                                for (Room room : rooms.values()) {
+                                    roomMessages.add(room.toRoomInfoMessage());
+                                }
+                            }
+
+                            synchronized (dos) {
+                                dos.writeUTF("/ROOM_LIST_OK " + roomMessages.size());
+                                for (String roomMessage : roomMessages) {
+                                    dos.writeUTF(roomMessage);
+                                }
+                                dos.flush();
+                            }
+                            break;
+                        }
+
+                        case "/JOIN_ROOM": {
+                            if (args.length != 2 || currentRoomId != 0) {
+                                WriteOne("/ROOM_JOIN_FAIL");
+                                break;
+                            }
+
+                            int joinRoomId;
+                            try {
+                                joinRoomId = Integer.parseInt(args[1]);
+                            } catch (NumberFormatException e) {
+                                WriteOne("/ROOM_JOIN_FAIL");
+                                break;
+                            }
+
+                            synchronized (rooms) {
+                                Room room = rooms.get(joinRoomId);
+                                if (room == null || !room.tryJoin(UserName)) {
+                                    WriteOne("/ROOM_JOIN_FAIL");
+                                    break;
+                                }
+
+                                currentRoomId = joinRoomId;
+                                String[] playerNames = room.getPlayerNames();
+                                synchronized (dos) {
+                                    dos.writeUTF("/ROOM_JOIN_OK " + joinRoomId + " "
+                                            + room.getMode() + " " + playerNames.length);
+                                    dos.writeUTF(room.getName());
+                                    dos.writeUTF(room.getHostName());
+                                    for (String playerName : playerNames) {
+                                        dos.writeUTF(playerName);
+                                    }
+                                    dos.flush();
+                                }
+
+                                sendRoomUpdate(room, "/ROOM_NOTICE JOIN " + UserName);
+                            }
+                            break;
+                        }
+
+                        case "/CHAT": {
+                            String body = msg.substring("/CHAT".length()).trim();
+                            synchronized (rooms) {
+                                if (currentRoomId != 0 && !body.isEmpty()) {
+                                    String message = "/CHAT_MSG " + playerId + " " + body;
+                                    for (UserService user : roomUsers(currentRoomId)) {
+                                        user.WriteOne(message);
+                                    }
+                                }
+                            }
+                            break;
+                        }
+
+                        case "/LEAVE_ROOM":
+                            synchronized (rooms) {
+                                leaveCurrentRoom(true);
+                            }
+                            break;
+
+                        case "/exit":
+                            return;
+
+                        case "/list":
+                            WriteOne("**현재 참가자 목록**\n");
+                            for (UserService user : user_vc.toArray(new UserService[0])) {
                                 WriteOne("- " + user.UserName + "\n");
                             }
                             break;
 
-                        case "/to": // 귓속말 처리, [홍길동] /to 신데렐라 안녕~ 반갑다. ^^\n
-                            if (args.length < 4) {
-                                WriteOne("사용법: /to [username] [message]\n");
-                                break;
-                            }
-                            String targetUser = args[2];
-                            String privateMessage = "";
-                            for (int i = 3; i < args.length; i++) {
-                                privateMessage += args[i];
-                                if (i < args.length - 1) privateMessage += " ";
-                            }
-                            boolean found = false;
-                            for (int i = 0; i < user_vc.size(); i++) {
-                                UserService user = user_vc.get(i); // 명시적인 인덱스 접근
-                                if (user.UserName.equals(targetUser)) {
-                                    user.WriteOne("[" + UserName + "님의 귓속말] " + privateMessage + "\n");
-                                    WriteOne("[" + UserName + "님의 귓속말] " + privateMessage + "\n");
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found) {
-                                WriteOne("사용자 " + targetUser + "를 찾을 수 없습니다.\n");
-                            }
-                            break;
-
-                        default: // 일반 메시지 처리
-                            WriteAll(msg + "\n"); // 모든 사용자에게 전송
+                        default:
                             break;
                     }
-                    
-                    
-                } catch (IOException e) {
-                    AppendText("dis.readUTF() error");
-                    try {
-                        dos.close();
-                        dis.close();
-                        client_socket.close();
-                        logout();
-                        break;  
-                    } catch (Exception ee) {
-                        break;
-                    } 
                 }
+            } catch (IOException e) {
+                if (!client_socket.isClosed() && !(e instanceof java.io.EOFException)) {
+                    AppendText("연결 오류: " + e.getMessage());
+                }
+            } finally {
+                closeClient();
+                logout();
             }
         }
-        
     }
 }
-

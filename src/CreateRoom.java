@@ -17,7 +17,8 @@ public class CreateRoom extends JDialog {
 	private static final long serialVersionUID = 1L;
 	private final JPanel contentPanel = new JPanel();
 	private JTextField roomNametxt;
-	private JTextField passwordTxt;
+	
+	private ClientFrame clientFrame;
 
 	/**
 	 * Launch the application.
@@ -42,9 +43,9 @@ public class CreateRoom extends JDialog {
 		getContentPane().add(contentPanel, BorderLayout.CENTER);
 		GridBagLayout gbl_contentPanel = new GridBagLayout();
 		gbl_contentPanel.columnWidths = new int[]{213, 213, 0};
-		gbl_contentPanel.rowHeights = new int[]{110, 110, 0};
+		gbl_contentPanel.rowHeights = new int[]{110, 0};
 		gbl_contentPanel.columnWeights = new double[]{0.0, 0.0, Double.MIN_VALUE};
-		gbl_contentPanel.rowWeights = new double[]{0.0, 0.0, Double.MIN_VALUE};
+		gbl_contentPanel.rowWeights = new double[]{0.0, Double.MIN_VALUE};
 		contentPanel.setLayout(gbl_contentPanel);
 		{
 			JLabel roomName = new JLabel("방 이름");
@@ -64,22 +65,6 @@ public class CreateRoom extends JDialog {
 			roomNametxt.setColumns(10);
 		}
 		{
-			JLabel password = new JLabel("비밀번호");
-			GridBagConstraints gbc_password = new GridBagConstraints();
-			gbc_password.insets = new Insets(0, 0, 0, 5);
-			gbc_password.gridx = 0;
-			gbc_password.gridy = 1;
-			contentPanel.add(password, gbc_password);
-		}
-		{
-			passwordTxt = new JTextField();
-			GridBagConstraints gbc_passwordTxt = new GridBagConstraints();
-			gbc_passwordTxt.gridx = 1;
-			gbc_passwordTxt.gridy = 1;
-			contentPanel.add(passwordTxt, gbc_passwordTxt);
-			passwordTxt.setColumns(10);
-		}
-		{
 			JPanel buttonPane = new JPanel();
 			buttonPane.setLayout(new FlowLayout(FlowLayout.CENTER));
 			getContentPane().add(buttonPane, BorderLayout.SOUTH);
@@ -88,13 +73,24 @@ public class CreateRoom extends JDialog {
 				createBtn.setActionCommand("OK");
 				buttonPane.add(createBtn);
 				getRootPane().setDefaultButton(createBtn);
+				createBtn.addActionListener(e -> {
+				    if (clientFrame != null) {
+				        clientFrame.createRoom(roomNametxt.getText().trim(), CreateRoom.this);
+				    }
+				});
 			}
 			{
 				JButton cancelBtn = new JButton("돌아가기");
 				cancelBtn.setActionCommand("Cancel");
 				buttonPane.add(cancelBtn);
+				cancelBtn.addActionListener(e -> dispose());
 			}
 		}
+	}
+	
+	public CreateRoom(ClientFrame clientFrame) {
+		this();
+		this.clientFrame = clientFrame;
 	}
 
 }

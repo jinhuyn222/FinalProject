@@ -15,12 +15,19 @@ import java.awt.GridBagLayout;
 import java.awt.GridBagConstraints;
 import java.awt.Insets;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 public class Wait extends JPanel {
 
 	private static final long serialVersionUID = 1L;
 	private JTextField textField;
+	private JTextArea chatArea;
+	private JLabel roomNameLabel;
+	private JLabel hostNameLabel;
+	private JLabel gameModeLabel;
+	private JList<String> participantList;
+	private JLabel userName;
 
 	/**
 	 * Create the panel.
@@ -44,7 +51,14 @@ public class Wait extends JPanel {
 		gbl_info.rowWeights = new double[]{1.0, Double.MIN_VALUE};
 		info.setLayout(gbl_info);
 		
-		JLabel hostNameLabel = new JLabel("방장 : 이름");
+		roomNameLabel = new JLabel("roomName");
+		GridBagConstraints gbc_roomNameLabel = new GridBagConstraints();
+		gbc_roomNameLabel.insets = new Insets(0, 0, 0, 5);
+		gbc_roomNameLabel.gridx = 0;
+		gbc_roomNameLabel.gridy = 0;
+		info.add(roomNameLabel, gbc_roomNameLabel);
+		
+		hostNameLabel = new JLabel("방장 : 이름");
 		hostNameLabel.setHorizontalAlignment(SwingConstants.CENTER);
 		hostNameLabel.setPreferredSize(new Dimension(100, 15));
 		GridBagConstraints gbc_hostNameLabel = new GridBagConstraints();
@@ -53,7 +67,7 @@ public class Wait extends JPanel {
 		gbc_hostNameLabel.gridy = 0;
 		info.add(hostNameLabel, gbc_hostNameLabel);
 		
-		JLabel gameModeLabel = new JLabel("게임 모드");
+		gameModeLabel = new JLabel("게임 모드");
 		gameModeLabel.setHorizontalAlignment(SwingConstants.CENTER);
 		gameModeLabel.setPreferredSize(new Dimension(90, 15));
 		GridBagConstraints gbc_gameModeLabel = new GridBagConstraints();
@@ -93,6 +107,11 @@ public class Wait extends JPanel {
 		gbc_exitBtn.gridx = 2;
 		gbc_exitBtn.gridy = 0;
 		btns.add(exitBtn, gbc_exitBtn);
+		exitBtn.addActionListener(e -> {
+			if (SwingUtilities.getWindowAncestor(this) instanceof ClientFrame frame) {
+				frame.requestLeaveRoom();
+			}
+		});
 		
 		JPanel inputPanel = new JPanel();
 		inputPanel.setPreferredSize(new Dimension(10, 44));
@@ -104,7 +123,7 @@ public class Wait extends JPanel {
 		gbl_inputPanel.rowWeights = new double[]{0.0, Double.MIN_VALUE};
 		inputPanel.setLayout(gbl_inputPanel);
 		
-		JLabel userName = new JLabel("이름");
+		userName = new JLabel("이름");
 		userName.setMaximumSize(new Dimension(100, 15));
 		GridBagConstraints gbc_userName = new GridBagConstraints();
 		gbc_userName.insets = new Insets(0, 0, 0, 5);
@@ -120,22 +139,56 @@ public class Wait extends JPanel {
 		inputPanel.add(textField, gbc_textField);
 		textField.setColumns(10);
 		
-		JButton sendBtn = new JButton("New button");
+		JButton sendBtn = new JButton("전송");
 		GridBagConstraints gbc_sendBtn = new GridBagConstraints();
 		gbc_sendBtn.gridx = 3;
 		gbc_sendBtn.gridy = 0;
 		inputPanel.add(sendBtn, gbc_sendBtn);
+
+		ActionListener sendAction = e -> {
+			if (SwingUtilities.getWindowAncestor(this) instanceof ClientFrame frame
+					&& frame.sendRoomChat(textField.getText())) {
+				textField.setText("");
+			}
+		};
+		sendBtn.addActionListener(sendAction);
+		textField.addActionListener(sendAction);
 		
-		JList participantList = new JList();
+		participantList = new JList<>();
 		participantList.setPreferredSize(new Dimension(130, 0));
 		add(participantList, BorderLayout.WEST);
 		
 		JScrollPane chatScrollPane = new JScrollPane();
 		add(chatScrollPane, BorderLayout.CENTER);
 		
-		JTextArea chatArea = new JTextArea();
+		chatArea = new JTextArea();
+		chatArea.setEditable(false);
 		chatScrollPane.setViewportView(chatArea);
 
+	}
+	
+	public void appendChat(String line) {
+		chatArea.append(line + "\n");
+		chatArea.setCaretPosition(chatArea.getDocument().getLength());
+	}
+
+	public void clearChat() {
+		chatArea.setText("");
+		textField.setText("");
+	}
+
+	public void setRoomInfo(String roomName, String hostName, String gameMode) {
+	    roomNameLabel.setText(roomName);
+	    hostNameLabel.setText("방장 : " + hostName);
+	    gameModeLabel.setText("CHAIN".equals(gameMode) ? "끝말잇기" : gameMode);
+	}
+
+	public void setParticipants(String[] playerNames) {
+	    participantList.setListData(playerNames);
+	}
+	
+	public void setUserName(String username) {
+		userName.setText(username);
 	}
 
 }

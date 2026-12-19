@@ -6,6 +6,8 @@ import javax.swing.JInternalFrame;
 import javax.swing.JSplitPane;
 import javax.swing.JButton;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+
 import java.awt.Dimension;
 import java.awt.Component;
 import javax.swing.JScrollPane;
@@ -13,10 +15,13 @@ import javax.swing.BoxLayout;
 import java.awt.event.ActionListener;
 import java.awt.event.ActionEvent;
 import javax.swing.JDesktopPane;
+import javax.swing.JList;
 
 public class Lobby extends JPanel {
 
 	private static final long serialVersionUID = 1L;
+	private final JList<String> roomList = new JList<>();
+	private int[] roomIds = new int[0]; // 방 아이디 목록
 
 	/**
 	 * Create the panel.
@@ -38,33 +43,58 @@ public class Lobby extends JPanel {
 		JPanel btnPanel = new JPanel();
 		title.add(btnPanel, BorderLayout.EAST);
 		
-		JButton reflashBtn = new JButton("@");
+		JButton reflashBtn = new JButton("갱신");
 		btnPanel.add(reflashBtn);
+		reflashBtn.addActionListener(e -> {
+		    if (SwingUtilities.getWindowAncestor(Lobby.this) instanceof ClientFrame frame) {
+		        frame.requestRoomList();
+		    }
+		});
 		
-		JButton craeteBtn = new JButton("+");
+		JButton craeteBtn = new JButton("생성");
 		btnPanel.add(craeteBtn);
+		
+		JButton enterBtn = new JButton("입장");
+		btnPanel.add(enterBtn);
+		
+		roomList.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+
+		enterBtn.addActionListener(e -> {
+		    int selectedIndex = roomList.getSelectedIndex();
+
+		    if (selectedIndex >= 0
+		            && SwingUtilities.getWindowAncestor(Lobby.this) instanceof ClientFrame frame) {
+		        frame.joinRoom(roomIds[selectedIndex]);
+		    }
+		});
+		
+		craeteBtn.addActionListener(new ActionListener() {
+		    @Override
+		    public void actionPerformed(ActionEvent e) {//버튼 클릭시 방생성 창 생성
+		    	if (SwingUtilities.getWindowAncestor(Lobby.this) instanceof ClientFrame frame) {//프레임 알아내기
+		    	    CreateRoom dialog = new CreateRoom(frame);
+		    	    dialog.setDefaultCloseOperation(CreateRoom.DISPOSE_ON_CLOSE);
+		    	    dialog.setModal(true);
+		    	    dialog.setLocationRelativeTo(frame);
+		    	    dialog.setVisible(true);
+		    	}
+		    }
+		});
 		
 		JScrollPane scrollPane = new JScrollPane();
 		scrollPane.setPreferredSize(new Dimension(320, 2));
 		add(scrollPane, BorderLayout.CENTER);
 		
-		JPanel panel = new JPanel();
-		panel.setPreferredSize(new Dimension(320, 10));
-		scrollPane.setViewportView(panel);
-		panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-		
-		JButton btnNewButton = new JButton("New button");
-		btnNewButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent e) {
-			}
-		});
-		btnNewButton.setMaximumSize(new Dimension(520, 48));
-		btnNewButton.setAlignmentX(Component.CENTER_ALIGNMENT);
-		panel.add(btnNewButton);
+		scrollPane.setViewportView(roomList);
 		
 		JDesktopPane desktopPane = new JDesktopPane();
 		add(desktopPane, BorderLayout.SOUTH);
 
+	}
+	
+	public void setRoomList(String[] roomRows, int[] roomIds) {
+	    this.roomIds = roomIds;
+	    roomList.setListData(roomRows);
 	}
 
 }
