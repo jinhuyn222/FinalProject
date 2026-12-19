@@ -10,7 +10,6 @@ import javax.swing.JLabel;
 import java.awt.GridBagConstraints;
 import java.awt.Insets;
 import javax.swing.JTextField;
-import java.awt.GridLayout;
 
 public class CreateRoom extends JDialog {
 

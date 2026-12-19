@@ -1,9 +1,6 @@
 import javax.swing.JPanel;
 import javax.swing.JLabel;
 import java.awt.BorderLayout;
-import java.awt.FlowLayout;
-import javax.swing.JInternalFrame;
-import javax.swing.JSplitPane;
 import javax.swing.JButton;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
@@ -11,7 +8,6 @@ import javax.swing.SwingUtilities;
 import java.awt.Dimension;
 import java.awt.Component;
 import javax.swing.JScrollPane;
-import javax.swing.BoxLayout;
 import java.awt.event.ActionListener;
 import java.awt.event.ActionEvent;
 import javax.swing.JDesktopPane;

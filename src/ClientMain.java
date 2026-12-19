@@ -12,6 +12,7 @@ import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JOptionPane;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.border.EmptyBorder;
@@ -115,9 +116,10 @@ public class ClientMain extends JFrame {
 				
 				if (response.equals("LOGIN_OK")) {
 					ClientFrame view = new ClientFrame(socket, dis, dos, username);
+					// 로그인 창의 좌측 상단 위치에서 메인 화면을 연다.
+					view.setLocation(getLocation());
 					view.setVisible(true);
-					setVisible(false);   
-					//dispose();  // 창을 완전히 닫고 자원 해제
+					dispose();
 					
 				}
 				else {
@@ -125,7 +127,7 @@ public class ClientMain extends JFrame {
 				}
 			}
 			catch (Exception ex) {
-				System.out.println("error");
+				JOptionPane.showMessageDialog(ClientMain.this, "서버에 접속하지 못했습니다. IP 주소와 포트 번호를 확인하세요.");
 			}
 			
 			

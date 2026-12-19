@@ -3,6 +3,7 @@
 import java.awt.EventQueue;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.awt.event.ActionEvent;
@@ -15,7 +16,11 @@ import java.io.OutputStream;
 import java.io.UTFDataFormatException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Path;
 import java.util.Vector;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import javax.swing.JButton;
 import javax.swing.JFrame;
@@ -30,6 +35,7 @@ import javax.swing.border.EmptyBorder;
 public class Server extends JFrame {
 
     private static final long serialVersionUID = 1L;
+    private static final int COUNTDOWN_SECONDS = 3;
     private JPanel contentPane;
     JTextArea textArea;
     private JTextField txtPortNumber;
@@ -40,8 +46,15 @@ public class Server extends JFrame {
     private final Map<Integer, Room> rooms = new HashMap<>();
     private int nextRoomId = 1;
     private int nextPlayerId = 1;
+    private List<String> speedSentences = List.of(); // 서버 실행 시 읽은 제시 문장 원본
+    private Map<String, Boolean> chainDictionary = Map.of(); // 모든 방의 사전 복사에 사용할 원본
+    // 여러 방의 제한 시간 처리를 위한 스케줄러(클라이언트의 입력 스레드와 별도 실행).
+    private final ScheduledExecutorService gameTimer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "game-timer");
+        thread.setDaemon(true);
+        return thread;
+    });
     
-    private static final int BUF_LEN = 128; // Windows 처럼 BUF_LEN 을 정의
 
     /**
      * Launch the application.
@@ -74,6 +87,19 @@ public class Server extends JFrame {
         textArea = new JTextArea();
         textArea.setEditable(false);
         scrollPane.setViewportView(textArea);
+
+        try {
+            speedSentences = SpeedGame.loadSentences(Path.of("data", "sentences.txt"));
+            AppendText("문장 데이터 " + speedSentences.size() + "개 로드");
+        } catch (IOException e) {
+            AppendText("문장 데이터 로드 실패: " + e.getMessage());
+        }
+        try {
+            chainDictionary = ChainGame.loadWords(Path.of("data", "words.txt"));
+            AppendText("단어 데이터 " + chainDictionary.size() + "개 로드");
+        } catch (IOException e) {
+            AppendText("단어 데이터 로드 실패: " + e.getMessage());
+        }
 
         JLabel lblNewLabel = new JLabel("Port Number");
         lblNewLabel.setBounds(12, 264, 87, 26);
@@ -112,7 +138,6 @@ public class Server extends JFrame {
         public void run() {
             while (true) { // 사용자 접속을 계속해서 받기 위해 while문
                 try {
-                    AppendText("Waiting clients ...");
                     client_socket = socket.accept(); // accept가 일어나기 전까지는 무한 대기중
                     AppendText("새로운 참가자 from " + client_socket);
                     // User 당 하나씩 Thread 생성
@@ -167,7 +192,7 @@ public class Server extends JFrame {
                 os = client_socket.getOutputStream();
                 dos = new DataOutputStream(os);  
             } catch (Exception e) {
-                AppendText("userService error");
+                AppendText("클라이언트 연결 초기화 실패: " + e.getMessage());
             }
         }
 
@@ -230,8 +255,174 @@ public class Server extends JFrame {
                     + " " + room.getState() + " " + hostId + participants;
             for (UserService user : users) {
                 user.WriteOne(state);
-                user.WriteOne(notice);
+                if (notice != null) {
+                    user.WriteOne(notice);
+                }
             }
+        }
+
+        // 게임 화면으로 전환한 후 3초가 지나야 제시어 공개와 서버의 제한 시간이 시작된다.
+        private void scheduleGameStart(Room room, int countdownId) {
+            gameTimer.schedule(() -> {
+                synchronized (rooms) {
+                    if (rooms.get(room.getId()) != room || !room.beginGame(countdownId)) return;
+                    Map<String, Integer> ids = new LinkedHashMap<>();
+                    for (UserService user : roomUsers(room.getId())) ids.put(user.UserName, user.playerId);
+                    room.setGamePlayerIds(ids);
+                    sendRoomUpdate(room, null);
+                    if ("SPEED".equals(room.getMode())) {
+                        SpeedGame game = new SpeedGame(room.getPlayerNames(), speedSentences);
+                        room.setSpeedGame(game);
+                        game.nextRound();
+                        broadcastSpeedRound(room, game);
+                    } else {
+                        ChainGame game = new ChainGame(room.getPlayerNames(), chainDictionary);
+                        room.setChainGame(game);
+                        game.startGame();
+                        broadcastChainTurn(room, game);
+                    }
+                }
+            }, COUNTDOWN_SECONDS, TimeUnit.SECONDS);
+        }
+
+        // 동일한 제시 문장과 라운드 정보를 같은 방의 참가자들에게 전달한다.
+        private void broadcastSpeedRound(Room room, SpeedGame game) {
+            String message = "/SPEED_ROUND " + game.getRound() + " " + SpeedGame.ROUND_SECONDS
+                    + " " + game.getCurrentSentence();
+            for (UserService user : roomUsers(room.getId())) {
+                user.WriteOne(message);
+            }
+            scheduleSpeedTimeout(room, game, game.getRound());
+        }
+
+        private void scheduleSpeedTimeout(Room room, SpeedGame game, int round) {
+            gameTimer.schedule(() -> {
+                synchronized (rooms) {
+                    // 이전 라운드의 타이머 또는 이미 삭제된 방의 타이머는 무시한다.
+                    if (rooms.get(room.getId()) != room || room.getSpeedGame() != game
+                            || !"PLAYING".equals(room.getState()) || game.getRound() != round) {
+                        return;
+                    }
+                    if (game.getRemainingNanos() > 0) {
+                        scheduleSpeedTimeout(room, game, round);
+                    } else {
+                        advanceSpeedGame(room, game);
+                    }
+                }
+            }, game.getRemainingNanos(), TimeUnit.NANOSECONDS);
+        }
+
+        // 현재 라운드가 끝나면 다음 문장을 배포하고, 최종 라운드라면 결과를 전달한다.
+        private void advanceSpeedGame(Room room, SpeedGame game) {
+            if (!"PLAYING".equals(room.getState())) return;
+            if (!game.isGameOver() && !game.isRoundOver()) return;
+
+            if (game.isGameOver() || game.getRound() >= SpeedGame.TOTAL_ROUNDS) {
+                game.nextRound(); // 마지막 라운드 종료 상태 확정
+                finishSpeedGame(room, game);
+                return;
+            }
+            if (game.beginRoundBreak()) {
+                int round = game.getRound();
+                for (UserService user : roomUsers(room.getId())) {
+                    user.WriteOne("/SPEED_BREAK " + round + " " + SpeedGame.BREAK_SECONDS);
+                }
+                // 대기 시간이 끝나기 전에는 다음 제시 문장을 공개하지 않는다.
+                gameTimer.schedule(() -> {
+                    synchronized (rooms) {
+                        if (rooms.get(room.getId()) != room || room.getSpeedGame() != game
+                                || !"PLAYING".equals(room.getState()) || game.getRound() != round
+                                || !game.isWaitingForNextRound()) return;
+                        if (game.nextRound()) broadcastSpeedRound(room, game);
+                        else if (game.isGameOver()) finishSpeedGame(room, game);
+                    }
+                }, SpeedGame.BREAK_SECONDS, TimeUnit.SECONDS);
+            }
+        }
+
+        private void finishSpeedGame(Room room, SpeedGame game) {
+            if (!"PLAYING".equals(room.getState())) return;
+            room.finishGame();
+            Map<String, Integer> scores = game.getScores();
+            Map<String, Integer> ranking = game.getRanking();
+            Map<String, Integer> ids = room.getGamePlayerIds();
+            StringBuilder message = new StringBuilder("/SPEED_END");
+            for (Map.Entry<String, Integer> entry : ranking.entrySet()) {
+                String name = entry.getKey();
+                message.append(' ').append(ids.get(name)).append(':')
+                        .append(scores.get(name)).append(':').append(entry.getValue());
+            }
+            // 중도 퇴장한 참가자의 점수는 기록하되 순위 0(기권)으로 표시한다.
+            for (String name : ids.keySet()) {
+                if (!ranking.containsKey(name)) {
+                    message.append(' ').append(ids.get(name)).append(':')
+                            .append(scores.getOrDefault(name, 0)).append(":0");
+                }
+            }
+            sendRoomUpdate(room, null);
+            for (UserService user : roomUsers(room.getId())) {
+                user.WriteOne(message.toString());
+            }
+        }
+
+        // 현재 차례의 플레이어 ID, 제한 시간과 제시어를 관전자 포함 방 전체에 알린다.
+        private void broadcastChainTurn(Room room, ChainGame game) {
+            int currentId = 0;
+            List<UserService> users = roomUsers(room.getId());
+            for (UserService user : users) {
+                if (user.UserName.equals(game.getCurrentPlayer())) currentId = user.playerId;
+            }
+            String message = "/CHAIN_TURN " + game.getTurnNumber() + " " + currentId
+                    + " " + ChainGame.TURN_SECONDS + " " + game.getCurrentWord();
+            for (UserService user : users) user.WriteOne(message);
+            scheduleChainTimeout(room, game, game.getTurnNumber());
+        }
+
+        private void scheduleChainTimeout(Room room, ChainGame game, int turn) {
+            gameTimer.schedule(() -> {
+                synchronized (rooms) {
+                    // 차례가 바뀐 후 실행된 이전 타이머는 현재 참가자를 탈락시키지 않는다.
+                    if (rooms.get(room.getId()) != room || room.getChainGame() != game
+                            || !"PLAYING".equals(room.getState()) || game.getTurnNumber() != turn) return;
+                    if (game.getRemainingNanos() > 0) {
+                        scheduleChainTimeout(room, game, turn);
+                    } else {
+                        handleChainTimeout(room, game);
+                    }
+                }
+            }, game.getRemainingNanos(), TimeUnit.NANOSECONDS);
+        }
+
+        private void handleChainTimeout(Room room, ChainGame game) {
+            int turn = game.getTurnNumber();
+            String eliminated = game.eliminateOnTimeout();
+            if (eliminated == null) return;
+            int eliminatedId = 0;
+            List<UserService> users = roomUsers(room.getId());
+            for (UserService user : users) {
+                if (user.UserName.equals(eliminated)) eliminatedId = user.playerId;
+            }
+            for (UserService user : users) {
+                user.WriteOne("/CHAIN_ELIMINATED " + turn + " " + eliminatedId + " TIMEOUT");
+            }
+            if (game.isGameOver()) finishChainGame(room, game);
+            else broadcastChainTurn(room, game);
+        }
+
+        // 서버에서 순위를 결정하고 기존 방 상태를 결과 상태로 전환한다.
+        private void finishChainGame(Room room, ChainGame game) {
+            if (!"PLAYING".equals(room.getState())) return;
+            room.finishGame();
+            List<String> ranking = game.getRanking();
+            Map<String, Integer> ids = room.getGamePlayerIds();
+            List<UserService> users = roomUsers(room.getId());
+            StringBuilder message = new StringBuilder("/CHAIN_END");
+            for (int rank = 0; rank < ranking.size(); rank++) {
+                Integer id = ids.get(ranking.get(rank));
+                if (id != null) message.append(' ').append(id).append(':').append(rank + 1);
+            }
+            sendRoomUpdate(room, null);
+            for (UserService user : users) user.WriteOne(message.toString());
         }
 
         private void leaveCurrentRoom(boolean sendAck) {
@@ -242,6 +433,14 @@ public class Server extends JFrame {
 
             currentRoomId = 0;
             room.leave(UserName);
+            SpeedGame speedGame = room.getSpeedGame();
+            if (speedGame != null && "PLAYING".equals(room.getState())) {
+                speedGame.removePlayer(UserName);
+            }
+            ChainGame chainGame = room.getChainGame();
+            int oldTurn = chainGame == null ? 0 : chainGame.getTurnNumber();
+            boolean chainEliminated = chainGame != null && "PLAYING".equals(room.getState())
+                    && chainGame.eliminatePlayer(UserName);
             if (sendAck) {
                 WriteOne("/LEAVE_OK");
             }
@@ -249,7 +448,21 @@ public class Server extends JFrame {
             if (room.getPlayerNames().length == 0) {
                 rooms.remove(room.getId());
             } else {
+                boolean cancelled = room.cancelCountdownIfNeeded();
                 sendRoomUpdate(room, "/ROOM_NOTICE LEAVE " + UserName);
+                if (cancelled) {
+                    for (UserService user : roomUsers(room.getId())) user.WriteOne("/GAME_CANCEL");
+                }
+                if (speedGame != null) {
+                    advanceSpeedGame(room, speedGame);
+                }
+                if (chainEliminated) {
+                    for (UserService user : roomUsers(room.getId())) {
+                        user.WriteOne("/CHAIN_ELIMINATED " + oldTurn + " " + playerId + " LEAVE");
+                    }
+                    if (chainGame.isGameOver()) finishChainGame(room, chainGame);
+                    else if (chainGame.getTurnNumber() != oldTurn) broadcastChainTurn(room, chainGame);
+                }
             }
         }
 
@@ -291,8 +504,8 @@ public class Server extends JFrame {
                 }
 
                 while (true) {
-                    String msg = dis.readUTF().trim();
-                    AppendText(msg);
+                    String rawMessage = dis.readUTF();
+                    String msg = rawMessage.trim();
                     String[] args = msg.split(" ");
 
                     switch (args[0]) {
@@ -372,6 +585,124 @@ public class Server extends JFrame {
                             break;
                         }
 
+                        case "/CHANGE_MODE": { // 방장 권한 및 대기 상태를 확인하고 모드 변경
+                            synchronized (rooms) {
+                                Room room = rooms.get(currentRoomId);
+                                if (room == null || !room.changeMode(UserName)) {
+                                    WriteOne("/MODE_CHANGE_FAIL");
+                                    break;
+                                }
+                                sendRoomUpdate(room, null);
+                            }
+                            break;
+                        }
+
+                        case "/START_GAME": { // 서버에서 시작 조건 검사 후 방 전체에 시작 알림
+                            synchronized (rooms) {
+                                Room room = rooms.get(currentRoomId);
+                                if (room == null || !room.isHost(UserName)) {
+                                    WriteOne("/GAME_START_FAIL HOST");
+                                    break;
+                                }
+                                if (!"WAIT".equals(room.getState())) {
+                                    WriteOne("/GAME_START_FAIL STATE");
+                                    break;
+                                }
+                                if ("SPEED".equals(room.getMode()) && speedSentences.size() < SpeedGame.TOTAL_ROUNDS) {
+                                    WriteOne("/GAME_START_FAIL DATA");
+                                    break;
+                                }
+                                if ("CHAIN".equals(room.getMode()) && chainDictionary.size() < 2) {
+                                    WriteOne("/GAME_START_FAIL DATA");
+                                    break;
+                                }
+                                if (!room.startGame(UserName)) {
+                                    WriteOne("/GAME_START_FAIL MIN_PLAYERS");
+                                    break;
+                                }
+
+                                sendRoomUpdate(room, null);
+                                for (UserService user : roomUsers(currentRoomId)) {
+                                    user.WriteOne("/GAME_START " + room.getId() + " " + room.getMode());
+                                    user.WriteOne("/GAME_COUNTDOWN " + COUNTDOWN_SECONDS);
+                                }
+                                scheduleGameStart(room, room.getCountdownId());
+                            }
+                            break;
+                        }
+
+                        case "/SPEED_ANSWER": {
+                            // 문장의 앞뒤 공백까지 정확히 비교하기 위해 원본 메시지를 사용한다.
+                            String[] answerArgs = rawMessage.split(" ", 3);
+                            if (answerArgs.length != 3 || !"/SPEED_ANSWER".equals(answerArgs[0])) {
+                                WriteOne("/SPEED_REJECT 0 INVALID_INPUT");
+                                break;
+                            }
+                            int submittedRound;
+                            try {
+                                submittedRound = Integer.parseInt(answerArgs[1]);
+                            } catch (NumberFormatException e) {
+                                WriteOne("/SPEED_REJECT 0 INVALID_INPUT");
+                                break;
+                            }
+                            synchronized (rooms) {
+                                Room room = rooms.get(currentRoomId);
+                                SpeedGame game = room == null ? null : room.getSpeedGame();
+                                if (game == null || !"PLAYING".equals(room.getState())) {
+                                    WriteOne("/SPEED_REJECT " + submittedRound + " GAME_OVER");
+                                    break;
+                                }
+                                SpeedGame.AnswerResult result = game.submitAnswer(UserName, submittedRound, answerArgs[2]);
+                                if (result == SpeedGame.AnswerResult.CORRECT) {
+                                    int total = game.getScores().get(UserName);
+                                    String message = "/SPEED_CORRECT " + submittedRound + " " + playerId
+                                            + " " + game.getLastAward() + " " + total;
+                                    for (UserService user : roomUsers(room.getId())) {
+                                        user.WriteOne(message);
+                                    }
+                                } else {
+                                    WriteOne("/SPEED_REJECT " + submittedRound + " " + result.name());
+                                }
+                                advanceSpeedGame(room, game);
+                            }
+                            break;
+                        }
+
+                        case "/CHAIN_ANSWER": {
+                            String[] answerArgs = rawMessage.split(" ", 3);
+                            if (answerArgs.length != 3 || !"/CHAIN_ANSWER".equals(answerArgs[0])) {
+                                WriteOne("/CHAIN_REJECT 0 INVALID_INPUT");
+                                break;
+                            }
+                            int submittedTurn;
+                            try {
+                                submittedTurn = Integer.parseInt(answerArgs[1]);
+                            } catch (NumberFormatException e) {
+                                WriteOne("/CHAIN_REJECT 0 INVALID_INPUT");
+                                break;
+                            }
+                            synchronized (rooms) {
+                                Room room = rooms.get(currentRoomId);
+                                ChainGame game = room == null ? null : room.getChainGame();
+                                if (game == null || !"PLAYING".equals(room.getState())) {
+                                    WriteOne("/CHAIN_REJECT " + submittedTurn + " GAME_OVER");
+                                    break;
+                                }
+                                String word = answerArgs[2];
+                                ChainGame.WordResult result = game.submitWord(UserName, submittedTurn, word);
+                                if (result == ChainGame.WordResult.CORRECT) {
+                                    for (UserService user : roomUsers(room.getId())) {
+                                        user.WriteOne("/CHAIN_WORD " + submittedTurn + " " + playerId + " " + word);
+                                    }
+                                    broadcastChainTurn(room, game);
+                                } else {
+                                    WriteOne("/CHAIN_REJECT " + submittedTurn + " " + result.name());
+                                    if (game.getRemainingNanos() == 0) handleChainTimeout(room, game);
+                                }
+                            }
+                            break;
+                        }
+
                         case "/CHAT": {
                             String body = msg.substring("/CHAT".length()).trim();
                             synchronized (rooms) {
@@ -390,6 +721,19 @@ public class Server extends JFrame {
                                 leaveCurrentRoom(true);
                             }
                             break;
+
+                        case "/RETURN_WAIT": {
+                            synchronized (rooms) {
+                                Room room = rooms.get(currentRoomId);
+                                if (room == null || !room.returnToWait(UserName)) {
+                                    WriteOne("/RETURN_WAIT_FAIL");
+                                    break;
+                                }
+                                WriteOne("/RETURN_WAIT_OK");
+                                sendRoomUpdate(room, null);
+                            }
+                            break;
+                        }
 
                         case "/exit":
                             return;

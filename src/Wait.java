@@ -1,20 +1,15 @@
 import javax.swing.JPanel;
 import java.awt.BorderLayout;
+import java.awt.GridLayout;
+import java.awt.FlowLayout;
+import java.awt.Dimension;
+import java.awt.event.ActionListener;
 import javax.swing.JTextArea;
 import javax.swing.JList;
-import java.awt.Dimension;
 import javax.swing.JScrollPane;
 import javax.swing.JLabel;
-import java.awt.FlowLayout;
 import javax.swing.JButton;
 import javax.swing.JTextField;
-import java.awt.event.ActionListener;
-import java.awt.event.ActionEvent;
-import java.awt.Component;
-import java.awt.GridBagLayout;
-import java.awt.GridBagConstraints;
-import java.awt.Insets;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
@@ -28,122 +23,68 @@ public class Wait extends JPanel {
 	private JLabel gameModeLabel;
 	private JList<String> participantList;
 	private JLabel userName;
+	private JButton changeModeBtn;
+	private JButton startBtn;
 
-	/**
-	 * Create the panel.
-	 */
 	public Wait() {
-		setBorder(new EmptyBorder(0, 30, 0, 30));
-		setPreferredSize(new Dimension(580, 430));
-		setLayout(new BorderLayout(0, 0));
-		
-		JPanel headerPanel = new JPanel();
-		headerPanel.setPreferredSize(new Dimension(0, 48));
+		setBorder(new EmptyBorder(12, 20, 12, 20));
+		setPreferredSize(new Dimension(800, 540));
+		setLayout(new BorderLayout(10, 10));
+
+		// 방 정보와 조작 버튼을 별도 영역에 배치하여 서로 겹치지 않도록 한다.
+		JPanel headerPanel = new JPanel(new BorderLayout(12, 6));
 		add(headerPanel, BorderLayout.NORTH);
-		headerPanel.setLayout(new BorderLayout(0, 0));
-		
-		JPanel info = new JPanel();
-		headerPanel.add(info, BorderLayout.CENTER);
-		GridBagLayout gbl_info = new GridBagLayout();
-		gbl_info.columnWidths = new int[]{83, 100, 90, 0};
-		gbl_info.rowHeights = new int[]{15, 0};
-		gbl_info.columnWeights = new double[]{0.0, 0.0, 0.0, Double.MIN_VALUE};
-		gbl_info.rowWeights = new double[]{1.0, Double.MIN_VALUE};
-		info.setLayout(gbl_info);
-		
+
 		roomNameLabel = new JLabel("roomName");
-		GridBagConstraints gbc_roomNameLabel = new GridBagConstraints();
-		gbc_roomNameLabel.insets = new Insets(0, 0, 0, 5);
-		gbc_roomNameLabel.gridx = 0;
-		gbc_roomNameLabel.gridy = 0;
-		info.add(roomNameLabel, gbc_roomNameLabel);
-		
+		roomNameLabel.setFont(roomNameLabel.getFont().deriveFont(java.awt.Font.BOLD, 16f));
+		headerPanel.add(roomNameLabel, BorderLayout.NORTH);
+
+		JPanel info = new JPanel(new GridLayout(0, 1, 0, 4));
 		hostNameLabel = new JLabel("방장 : 이름");
-		hostNameLabel.setHorizontalAlignment(SwingConstants.CENTER);
-		hostNameLabel.setPreferredSize(new Dimension(100, 15));
-		GridBagConstraints gbc_hostNameLabel = new GridBagConstraints();
-		gbc_hostNameLabel.insets = new Insets(0, 0, 0, 5);
-		gbc_hostNameLabel.gridx = 1;
-		gbc_hostNameLabel.gridy = 0;
-		info.add(hostNameLabel, gbc_hostNameLabel);
-		
 		gameModeLabel = new JLabel("게임 모드");
-		gameModeLabel.setHorizontalAlignment(SwingConstants.CENTER);
-		gameModeLabel.setPreferredSize(new Dimension(90, 15));
-		GridBagConstraints gbc_gameModeLabel = new GridBagConstraints();
-		gbc_gameModeLabel.gridx = 2;
-		gbc_gameModeLabel.gridy = 0;
-		info.add(gameModeLabel, gbc_gameModeLabel);
-		
-		JPanel btns = new JPanel();
+		info.add(hostNameLabel);
+		info.add(gameModeLabel);
+		headerPanel.add(info, BorderLayout.CENTER);
+
+		JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 5));
 		headerPanel.add(btns, BorderLayout.EAST);
-		GridBagLayout gbl_btns = new GridBagLayout();
-		gbl_btns.columnWidths = new int[]{85, 85, 39, 0};
-		gbl_btns.rowHeights = new int[]{23, 0};
-		gbl_btns.columnWeights = new double[]{0.0, 0.0, 0.0, Double.MIN_VALUE};
-		gbl_btns.rowWeights = new double[]{1.0, Double.MIN_VALUE};
-		btns.setLayout(gbl_btns);
-		
-		JButton changeModeBtn = new JButton("모드 변경");
-		GridBagConstraints gbc_changeModeBtn = new GridBagConstraints();
-		gbc_changeModeBtn.anchor = GridBagConstraints.WEST;
-		gbc_changeModeBtn.insets = new Insets(0, 0, 0, 5);
-		gbc_changeModeBtn.gridx = 0;
-		gbc_changeModeBtn.gridy = 0;
-		btns.add(changeModeBtn, gbc_changeModeBtn);
-		
-		JButton startBtn = new JButton("게임 시작\t");
-		GridBagConstraints gbc_startBtn = new GridBagConstraints();
-		gbc_startBtn.anchor = GridBagConstraints.WEST;
-		gbc_startBtn.insets = new Insets(0, 0, 0, 5);
-		gbc_startBtn.gridx = 1;
-		gbc_startBtn.gridy = 0;
-		btns.add(startBtn, gbc_startBtn);
-		
+
+		changeModeBtn = new JButton("모드 변경");
+		btns.add(changeModeBtn);
+		changeModeBtn.setEnabled(false);
+		changeModeBtn.addActionListener(e -> {
+			if (SwingUtilities.getWindowAncestor(this) instanceof ClientFrame frame) {
+				frame.requestChangeMode();
+			}
+		});
+
+		startBtn = new JButton("게임 시작");
+		btns.add(startBtn);
+		startBtn.setEnabled(false);
+		startBtn.addActionListener(e -> {
+			if (SwingUtilities.getWindowAncestor(this) instanceof ClientFrame frame) {
+				frame.requestStartGame();
+			}
+		});
+
 		JButton exitBtn = new JButton("X");
-		exitBtn.setHorizontalAlignment(SwingConstants.RIGHT);
-		GridBagConstraints gbc_exitBtn = new GridBagConstraints();
-		gbc_exitBtn.anchor = GridBagConstraints.WEST;
-		gbc_exitBtn.gridx = 2;
-		gbc_exitBtn.gridy = 0;
-		btns.add(exitBtn, gbc_exitBtn);
+		btns.add(exitBtn);
 		exitBtn.addActionListener(e -> {
 			if (SwingUtilities.getWindowAncestor(this) instanceof ClientFrame frame) {
 				frame.requestLeaveRoom();
 			}
 		});
-		
-		JPanel inputPanel = new JPanel();
-		inputPanel.setPreferredSize(new Dimension(10, 44));
+
+		// 채팅 입력창이 남은 공간을 사용하도록 하고 전송 버튼은 오른쪽에 유지한다.
+		JPanel inputPanel = new JPanel(new BorderLayout(8, 0));
 		add(inputPanel, BorderLayout.SOUTH);
-		GridBagLayout gbl_inputPanel = new GridBagLayout();
-		gbl_inputPanel.columnWidths = new int[]{172, 24, 106, 95, 0};
-		gbl_inputPanel.rowHeights = new int[] {44, 0};
-		gbl_inputPanel.columnWeights = new double[]{0.0, 0.0, 0.0, 0.0, Double.MIN_VALUE};
-		gbl_inputPanel.rowWeights = new double[]{0.0, Double.MIN_VALUE};
-		inputPanel.setLayout(gbl_inputPanel);
-		
 		userName = new JLabel("이름");
-		userName.setMaximumSize(new Dimension(100, 15));
-		GridBagConstraints gbc_userName = new GridBagConstraints();
-		gbc_userName.insets = new Insets(0, 0, 0, 5);
-		gbc_userName.gridx = 1;
-		gbc_userName.gridy = 0;
-		inputPanel.add(userName, gbc_userName);
-		
+		inputPanel.add(userName, BorderLayout.WEST);
 		textField = new JTextField();
-		GridBagConstraints gbc_textField = new GridBagConstraints();
-		gbc_textField.insets = new Insets(0, 0, 0, 5);
-		gbc_textField.gridx = 2;
-		gbc_textField.gridy = 0;
-		inputPanel.add(textField, gbc_textField);
 		textField.setColumns(10);
-		
+		inputPanel.add(textField, BorderLayout.CENTER);
 		JButton sendBtn = new JButton("전송");
-		GridBagConstraints gbc_sendBtn = new GridBagConstraints();
-		gbc_sendBtn.gridx = 3;
-		gbc_sendBtn.gridy = 0;
-		inputPanel.add(sendBtn, gbc_sendBtn);
+		inputPanel.add(sendBtn, BorderLayout.EAST);
 
 		ActionListener sendAction = e -> {
 			if (SwingUtilities.getWindowAncestor(this) instanceof ClientFrame frame
@@ -153,20 +94,19 @@ public class Wait extends JPanel {
 		};
 		sendBtn.addActionListener(sendAction);
 		textField.addActionListener(sendAction);
-		
+
 		participantList = new JList<>();
-		participantList.setPreferredSize(new Dimension(130, 0));
-		add(participantList, BorderLayout.WEST);
-		
-		JScrollPane chatScrollPane = new JScrollPane();
-		add(chatScrollPane, BorderLayout.CENTER);
-		
+		JScrollPane participantScroll = new JScrollPane(participantList);
+		participantScroll.setPreferredSize(new Dimension(150, 0));
+		add(participantScroll, BorderLayout.WEST);
+
 		chatArea = new JTextArea();
 		chatArea.setEditable(false);
-		chatScrollPane.setViewportView(chatArea);
-
+		chatArea.setLineWrap(true);
+		chatArea.setWrapStyleWord(true);
+		add(new JScrollPane(chatArea), BorderLayout.CENTER);
 	}
-	
+
 	public void appendChat(String line) {
 		chatArea.append(line + "\n");
 		chatArea.setCaretPosition(chatArea.getDocument().getLength());
@@ -178,17 +118,21 @@ public class Wait extends JPanel {
 	}
 
 	public void setRoomInfo(String roomName, String hostName, String gameMode) {
-	    roomNameLabel.setText(roomName);
-	    hostNameLabel.setText("방장 : " + hostName);
-	    gameModeLabel.setText("CHAIN".equals(gameMode) ? "끝말잇기" : gameMode);
+		roomNameLabel.setText(roomName);
+		hostNameLabel.setText("방장 : " + hostName);
+		gameModeLabel.setText("CHAIN".equals(gameMode) ? "끝말잇기" : "문장 빨리 치기");
+	}
+
+	public void setHostControls(boolean enabled) {
+		changeModeBtn.setEnabled(enabled);
+		startBtn.setEnabled(enabled);
 	}
 
 	public void setParticipants(String[] playerNames) {
-	    participantList.setListData(playerNames);
+		participantList.setListData(playerNames);
 	}
-	
+
 	public void setUserName(String username) {
 		userName.setText(username);
 	}
-
 }
